@@ -1,13 +1,15 @@
-"""CLI REPL for the telecom care bot (FR-18/19). Type `quit` to exit."""
+"""CLI REPL for the telecom care bot (FR-18/19). Type `quit` to exit, `clear` to reset."""
 import sys
 import uuid
 
-from chain import answer, source_label
+from assistant import Assistant
+from chain import source_label
 from interaction_log import log_event
 
 
 def main() -> None:
-    print("NovaCell Customer Care (CLI). Type 'quit' to exit.\n")
+    print("NovaCell Customer Care (CLI). Type 'quit' to exit, 'clear' to start over.\n")
+    bot = Assistant()
     while True:
         try:
             q = input("You: ").strip()
@@ -18,20 +20,33 @@ def main() -> None:
             continue
         if q.lower() == "quit":
             break
+        if q.lower() == "clear":
+            bot.clear()
+            print("(conversation cleared)\n")
+            continue
         try:
-            stream, docs = answer(q)
+            turn = bot.respond(q)
             print("Bot: ", end="", flush=True)
-            parts = []
-            for tok in stream:
-                parts.append(tok)
-                print(tok, end="", flush=True)
-            print("\n\nSources:")
-            for d in docs:
-                print(f"  - {source_label(d)}")
+            if turn.stream:
+                parts = []
+                for tok in turn.stream:
+                    parts.append(tok)
+                    print(tok, end="", flush=True)
+                text = "".join(parts)
+            else:
+                text = turn.text
+                print(text, end="")
             print()
+            if turn.sources:
+                print("\nSources:")
+                for d in turn.sources:
+                    print(f"  - {source_label(d)}")
+            print("\nSteps:\n  " + "\n  ".join(turn.trace) + "\n")
+            bot.remember(q, text)
             log_event({"type": "answer", "id": str(uuid.uuid4()), "channel": "cli",
-                       "question": q, "answer": "".join(parts),
-                       "sources": [d.metadata.get("ref") for d in docs]})
+                       "route": turn.route, "question": q, "answer": text,
+                       "sources": [d.metadata.get("ref") for d in turn.sources],
+                       "trace": list(turn.trace)})
         except Exception as e:  # keep the REPL alive on transient API errors
             print(f"\n[error] {e}\n", file=sys.stderr)
     print("Goodbye!")

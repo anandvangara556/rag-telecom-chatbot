@@ -29,3 +29,12 @@ CHUNK_OVERLAP = 100
 COLLECTION_FAQ = "faq"
 COLLECTION_TICKETS = "tickets"
 COLLECTION_GUIDES = "guides"
+
+# ---- Conversation context (agent PRD FR-45..50) ----
+HISTORY_EXCHANGES = 4            # recent user/assistant pairs passed to the LLM
+
+# ---- Refund agent (agent PRD) ----
+DEMO_USER_ID = "user_123"        # stands in for the authenticated session user (FR-15/16)
+REFUND_APPROVAL_LIMIT = 499      # rupees; at or below = in-app refund after confirmation (FR-36)
+REFUND_WINDOW_DAYS = 7           # FR-25
+AGENT_LOG_FILE = ROOT / "logs" / "agent.log"

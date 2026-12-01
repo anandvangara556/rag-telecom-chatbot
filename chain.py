@@ -1,14 +1,12 @@
 """LCEL generation chain: prompt | Qwen on Groq | StrOutputParser (FR-10..13)."""
-import os
 import re
 from collections.abc import Iterator
 
-from dotenv import load_dotenv
 from langchain_core.output_parsers import StrOutputParser
-from langchain_core.prompts import ChatPromptTemplate
-from langchain_groq import ChatGroq
+from langchain_core.prompts import ChatPromptTemplate, MessagesPlaceholder
 
-import config
+from conversation import to_messages
+from llm import get_llm
 from retriever import flatten, format_context, retrieve
 
 FALLBACK = ("I'm sorry, I don't have enough information in my knowledge base to answer "
@@ -28,40 +26,19 @@ amount, usage or plan details, explain how to check it themselves if the CONTEXT
 how; otherwise use the reply in rule 2.
 4. Be concise and friendly. Use numbered steps for troubleshooting.
 5. Cite the reference IDs you relied on in square brackets, e.g. [FAQ-002] or [TK-001].
+6. Earlier messages in the conversation are there ONLY to work out what the customer is referring to (e.g. "that", "it"). Facts in your answer must still come from CONTEXT.
 
 CONTEXT:
 {context}"""
 
 PROMPT = ChatPromptTemplate.from_messages([
     ("system", SYSTEM_PROMPT),
+    MessagesPlaceholder("history"),
     ("human", "{question}"),
 ])
 
-_chain = None
-_chain_key = None
-
-
 def get_chain():
-    """Build (or rebuild) the chain; re-reads .env so key changes need no restart."""
-    global _chain, _chain_key
-    load_dotenv(config.ROOT / ".env", override=True)
-    key = os.getenv("GROQ_API_KEY", "").strip()
-    if not key:
-        raise RuntimeError("GROQ_API_KEY is not set. Copy .env.example to .env and add your key.")
-    if key.startswith("xai-"):
-        raise RuntimeError("GROQ_API_KEY in .env is an xAI (Grok) key. This app needs a Groq key "
-                           "(starts with gsk_) from console.groq.com.")
-    if _chain is None or key != _chain_key:
-        llm = ChatGroq(
-            model=config.LLM_MODEL,
-            temperature=config.LLM_TEMPERATURE,
-            reasoning_effort=config.LLM_REASONING_EFFORT,
-            streaming=True,
-            api_key=key,
-        )
-        _chain = PROMPT.partial(fallback=FALLBACK) | llm | StrOutputParser()
-        _chain_key = key
-    return _chain
+    return PROMPT.partial(fallback=FALLBACK) | get_llm(streaming=True) | StrOutputParser()
 
 
 _THINK = re.compile(r"<think>.*?</think>\s*", re.DOTALL)
@@ -91,11 +68,16 @@ def _strip_think(tokens: Iterator[str]) -> Iterator[str]:
         yield _THINK.sub("", buf)
 
 
-def answer(question: str):
-    """Retrieve context, then return (token_stream, source_documents)."""
+def answer(question: str, history: list[dict] | None = None):
+    """Retrieve context, then return (token_stream, source_documents).
+
+    Retrieval uses the current question only (agent PRD FR-49); history is passed to
+    the LLM purely to resolve references (FR-46/47).
+    """
     results = retrieve(question)
     docs = flatten(results)
-    stream = get_chain().stream({"context": format_context(results), "question": question})
+    stream = get_chain().stream({"context": format_context(results), "question": question,
+                                 "history": to_messages(history or [])})
     return _strip_think(stream), docs
 
 
